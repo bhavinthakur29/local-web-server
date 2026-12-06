@@ -346,7 +346,7 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         raw = urllib.parse.urlsplit(self.path).path
         try:
-            parts = safepath.split_url_path(raw)
+            parts = safepath.split_url_path(raw, lenient_last=True)
             if not parts or raw.endswith("/"):
                 self._text(400, "Missing filename", close=True)
                 return

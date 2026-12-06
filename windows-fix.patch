@@ -1,0 +1,82 @@
+--- a/tekserve_local/safepath.py
++++ b/tekserve_local/safepath.py
+@@ -27,8 +27,13 @@
+     return name.startswith(TEMP_PREFIX) and name.endswith(TEMP_SUFFIX)
+ 
+ 
+-def split_url_path(raw_path: str) -> list[str]:
+-    """Decode a URL path into safe components. Raises PathError on anything suspicious."""
++def split_url_path(raw_path: str, *, lenient_last: bool = False) -> list[str]:
++    """Decode a URL path into safe components. Raises PathError on anything suspicious.
++
++    With lenient_last=True the final component is only checked for traversal tricks. Upload
++    handling uses this because the filename is then rewritten by sanitize_filename(), which
++    turns Windows-hostile names ('a:b.txt', 'CON.txt') into safe ones instead of rejecting them.
++    """
+     try:
+         decoded = urllib.parse.unquote(raw_path, errors="strict")
+     except UnicodeDecodeError as exc:
+@@ -36,8 +41,9 @@
+     if "\x00" in decoded:
+         raise PathError("NUL in path")
+ 
++    comps = decoded.split("/")
+     parts: list[str] = []
+-    for comp in decoded.split("/"):
++    for index, comp in enumerate(comps):
+         if comp in ("", "."):
+             continue
+         if comp == "..":
+@@ -46,7 +52,7 @@
+             raise PathError("backslash in path")
+         if comp.strip(" .") == "":
+             raise PathError("dot-only component")  # '...', '.. ' normalise to '..' on Windows
+-        if IS_WINDOWS:
++        if IS_WINDOWS and not (lenient_last and index == len(comps) - 1):
+             if ":" in comp:
+                 raise PathError("colon in path")  # drive letters, alternate data streams
+             if comp.split(".")[0].strip().upper() in _WINDOWS_RESERVED:
+--- a/tekserve_local/handler.py
++++ b/tekserve_local/handler.py
+@@ -346,7 +346,7 @@
+ 
+         raw = urllib.parse.urlsplit(self.path).path
+         try:
+-            parts = safepath.split_url_path(raw)
++            parts = safepath.split_url_path(raw, lenient_last=True)
+             if not parts or raw.endswith("/"):
+                 self._text(400, "Missing filename", close=True)
+                 return
+--- a/tests/test_units.py
++++ b/tests/test_units.py
+@@ -22,6 +22,30 @@
+                 safepath.split_url_path(bad)
+ 
+ 
++class WindowsRulesTests(unittest.TestCase):
++    """Windows path rules, simulated so they are exercised on every OS."""
++
++    def setUp(self):
++        patcher = mock.patch.object(safepath, "IS_WINDOWS", True)
++        patcher.start()
++        self.addCleanup(patcher.stop)
++
++    def test_browsing_paths_reject_colons_and_device_names(self):
++        for bad in ("/C:/Windows", "/file.txt:stream", "/CON", "/dir/nul.txt", "/com1"):
++            with self.assertRaises(safepath.PathError, msg=bad):
++                safepath.split_url_path(bad)
++
++    def test_upload_filename_is_lenient_but_directories_are_not(self):
++        parts = safepath.split_url_path("/inbox/a:b*c.txt", lenient_last=True)
++        self.assertEqual(parts, ["inbox", "a:b*c.txt"])
++        self.assertEqual(safepath.sanitize_filename(parts[-1]), "a_b_c.txt")
++        self.assertEqual(safepath.split_url_path("/CON.txt", lenient_last=True), ["CON.txt"])
++        self.assertEqual(safepath.sanitize_filename("CON.txt"), "_CON.txt")
++        for bad in ("/C:/x.txt", "/con/x.txt", "/a/../x.txt", "/a/b\\c.txt", "/dir/..", "/dir/..."):
++            with self.assertRaises(safepath.PathError, msg=bad):
++                safepath.split_url_path(bad, lenient_last=True)
++
++
+ class SanitizeTests(unittest.TestCase):
+     def test_cases(self):
+         s = safepath.sanitize_filename

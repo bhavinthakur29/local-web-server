@@ -22,6 +22,30 @@ class SplitUrlPathTests(unittest.TestCase):
                 safepath.split_url_path(bad)
 
 
+class WindowsRulesTests(unittest.TestCase):
+    """Windows path rules, simulated so they are exercised on every OS."""
+
+    def setUp(self):
+        patcher = mock.patch.object(safepath, "IS_WINDOWS", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_browsing_paths_reject_colons_and_device_names(self):
+        for bad in ("/C:/Windows", "/file.txt:stream", "/CON", "/dir/nul.txt", "/com1"):
+            with self.assertRaises(safepath.PathError, msg=bad):
+                safepath.split_url_path(bad)
+
+    def test_upload_filename_is_lenient_but_directories_are_not(self):
+        parts = safepath.split_url_path("/inbox/a:b*c.txt", lenient_last=True)
+        self.assertEqual(parts, ["inbox", "a:b*c.txt"])
+        self.assertEqual(safepath.sanitize_filename(parts[-1]), "a_b_c.txt")
+        self.assertEqual(safepath.split_url_path("/CON.txt", lenient_last=True), ["CON.txt"])
+        self.assertEqual(safepath.sanitize_filename("CON.txt"), "_CON.txt")
+        for bad in ("/C:/x.txt", "/con/x.txt", "/a/../x.txt", "/a/b\\c.txt", "/dir/..", "/dir/..."):
+            with self.assertRaises(safepath.PathError, msg=bad):
+                safepath.split_url_path(bad, lenient_last=True)
+
+
 class SanitizeTests(unittest.TestCase):
     def test_cases(self):
         s = safepath.sanitize_filename

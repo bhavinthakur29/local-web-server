@@ -27,8 +27,13 @@ def is_temp_name(name: str) -> bool:
     return name.startswith(TEMP_PREFIX) and name.endswith(TEMP_SUFFIX)
 
 
-def split_url_path(raw_path: str) -> list[str]:
-    """Decode a URL path into safe components. Raises PathError on anything suspicious."""
+def split_url_path(raw_path: str, *, lenient_last: bool = False) -> list[str]:
+    """Decode a URL path into safe components. Raises PathError on anything suspicious.
+
+    With lenient_last=True the final component is only checked for traversal tricks. Upload
+    handling uses this because the filename is then rewritten by sanitize_filename(), which
+    turns Windows-hostile names ('a:b.txt', 'CON.txt') into safe ones instead of rejecting them.
+    """
     try:
         decoded = urllib.parse.unquote(raw_path, errors="strict")
     except UnicodeDecodeError as exc:
@@ -36,8 +41,9 @@ def split_url_path(raw_path: str) -> list[str]:
     if "\x00" in decoded:
         raise PathError("NUL in path")
 
+    comps = decoded.split("/")
     parts: list[str] = []
-    for comp in decoded.split("/"):
+    for index, comp in enumerate(comps):
         if comp in ("", "."):
             continue
         if comp == "..":
@@ -46,7 +52,7 @@ def split_url_path(raw_path: str) -> list[str]:
             raise PathError("backslash in path")
         if comp.strip(" .") == "":
             raise PathError("dot-only component")  # '...', '.. ' normalise to '..' on Windows
-        if IS_WINDOWS:
+        if IS_WINDOWS and not (lenient_last and index == len(comps) - 1):
             if ":" in comp:
                 raise PathError("colon in path")  # drive letters, alternate data streams
             if comp.split(".")[0].strip().upper() in _WINDOWS_RESERVED:
