@@ -1,3 +1,2 @@
-customtkinter
-requests
-pyinstaller>=6.3
+-r requirements.txt
+pyinstaller>=6.0

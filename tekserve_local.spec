@@ -1,102 +1,81 @@
-# PyInstaller spec for TekServe Local (Windows, Linux, and macOS).
-# Windows: .\build.ps1   Linux: ./build.sh   macOS: ./build-mac.sh
-#
-# AV / SmartScreen notes:
-# - onedir (default here) is less likely to trigger heuristics than onefile
-# - UPX compression is disabled (UPX often causes false positives)
-# - Code signing (Authenticode) is the reliable way to avoid SmartScreen warnings
-
+# PyInstaller spec for Windows, macOS and Linux. Build with:  python build.py
+# Folder ("onedir") build, UPX off, no admin manifest: the combination least likely to trigger antivirus false positives.
 import sys
-from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-block_cipher = None
+from PyInstaller.utils.hooks import collect_all
 
-ctk_datas, ctk_binaries, ctk_hiddenimports = collect_all("customtkinter")
+sys.path.insert(0, SPECPATH)  # noqa: F821 - SPECPATH is injected by PyInstaller
+from tekserve_local import __version__  # noqa: E402
 
-hiddenimports = [
-    "requests",
-    "urllib3",
-    "certifi",
-    "charset_normalizer",
-    "idna",
-    "PIL._tkinter_finder",
-    "server_core",
-    "app_bundle",
-    "web_server",
-] + ctk_hiddenimports + collect_submodules("customtkinter")
+APP_NAME = "TekServeLocal"
+BUNDLE_ID = "tech.teksquad.tekserve.local"
 
-excludes = [
-    "matplotlib",
-    "numpy",
-    "pandas",
-    "scipy",
-    "pytest",
-    "IPython",
-    "notebook",
-    "tkinter.test",
-]
+ctk_datas, ctk_binaries, ctk_hidden = collect_all("customtkinter")
 
-a = Analysis(
-    ["launcher.py"],
-    pathex=[],
+a = Analysis(  # noqa: F821
+    ["tekserve_local/__main__.py"],
+    pathex=[SPECPATH],  # noqa: F821
     binaries=ctk_binaries,
     datas=ctk_datas,
-    hiddenimports=hiddenimports,
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=excludes,
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
+    hiddenimports=ctk_hidden + ["tekserve_local.gui"],  # GUI is imported lazily so headless mode works without Tk
+    excludes=["tkinter.test", "test", "matplotlib", "numpy", "pandas", "scipy", "pytest", "IPython"],
     noarchive=False,
 )
+pyz = PYZ(a.pure)  # noqa: F821
 
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+version_resource = None
+if sys.platform == "win32":
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+    )
 
-exe = EXE(
+    parts = (tuple(int(p) for p in __version__.split(".")) + (0, 0, 0, 0))[:4]
+    version_resource = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=parts, prodvers=parts, mask=0x3F, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0),
+        kids=[
+            StringFileInfo([StringTable("040904B0", [
+                StringStruct("CompanyName", "TekSquad"),
+                StringStruct("FileDescription", "TekServe Local - local network file sharing"),
+                StringStruct("FileVersion", __version__),
+                StringStruct("InternalName", APP_NAME),
+                StringStruct("OriginalFilename", f"{APP_NAME}.exe"),
+                StringStruct("ProductName", "TekServe Local"),
+                StringStruct("ProductVersion", __version__),
+            ])]),
+            VarFileInfo([VarStruct("Translation", [0x0409, 1200])]),
+        ],
+    )
+
+exe = EXE(  # noqa: F821
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
-    name="TekServeLocal",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
+    name=APP_NAME,
     console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    version="version_info.txt" if sys.platform == "win32" else None,
-    uac_admin=False,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    strip=False,
     upx=False,
-    upx_exclude=[],
-    name="TekServeLocal",
+    strip=False,
+    version=version_resource,
+    disable_windowed_traceback=True,
+)
+coll = COLLECT(  # noqa: F821
+    exe, a.binaries, a.datas,
+    name=APP_NAME,
+    upx=False,
+    strip=False,
 )
 
 if sys.platform == "darwin":
-    app = BUNDLE(
+    app = BUNDLE(  # noqa: F821
         coll,
-        name="TekServeLocal.app",
-        icon=None,
-        bundle_identifier="tech.teksquad.tekserve.local",
+        name=f"{APP_NAME}.app",
+        bundle_identifier=BUNDLE_ID,
         info_plist={
             "CFBundleName": "TekServe Local",
             "CFBundleDisplayName": "TekServe Local",
-            "CFBundleShortVersionString": "1.0.0",
-            "CFBundleVersion": "1.0.0",
-            "NSHighResolutionCapable": True,
+            "CFBundleShortVersionString": __version__,
+            "CFBundleVersion": __version__,
             "LSMinimumSystemVersion": "11.0",
+            "NSHighResolutionCapable": True,
         },
     )

@@ -1,2 +1,1 @@
-customtkinter
-requests
+customtkinter>=5.2
