@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import tkinter as tk
 import webbrowser
 from collections import deque
@@ -20,6 +22,7 @@ C = {
     "bg": "#0f1117", "surface": "#1a1d27", "border": "#2a2d3a", "accent": "#4f8ef7",
     "green": "#22c55e", "red": "#ef4444", "muted": "#6b7280", "text": "#e2e8f0",
 }
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 POLL_MS = 1000
 LOG_ROWS = 6
 
@@ -72,6 +75,7 @@ class App(ctk.CTk):
         ctk.set_default_color_theme("blue")
         super().__init__(fg_color=C["bg"])
         self.title("TekServe Local")
+        self._apply_icon()
         self.geometry("540x770")
         self.minsize(520, 750)
 
@@ -92,6 +96,26 @@ class App(ctk.CTk):
 
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _apply_icon(self) -> None:
+        """Window/taskbar icon. Never fatal: a missing or unreadable icon must not stop the app."""
+        try:
+            if sys.platform == "win32":
+                # CustomTkinter installs its own default icon ~200 ms after start-up; override it afterwards.
+                ico = os.path.join(ASSETS_DIR, "icon.ico")
+                self.after(300, lambda: self._set_icon_safely(lambda: self.iconbitmap(ico)))
+            else:
+                self._icon_image = tk.PhotoImage(file=os.path.join(ASSETS_DIR, "icon.png"))  # keep a reference
+                self.iconphoto(True, self._icon_image)
+        except (tk.TclError, OSError):
+            pass
+
+    @staticmethod
+    def _set_icon_safely(action) -> None:
+        try:
+            action()
+        except (tk.TclError, OSError):
+            pass
 
     # ------------------------------------------------------------------ layout
     def _section(self, text: str) -> None:

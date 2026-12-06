@@ -1,5 +1,6 @@
 # PyInstaller spec for Windows, macOS and Linux. Build with:  python build.py
 # Folder ("onedir") build, UPX off, no admin manifest: the combination least likely to trigger antivirus false positives.
+import os
 import sys
 
 from PyInstaller.utils.hooks import collect_all
@@ -9,6 +10,7 @@ from tekserve_local import __version__  # noqa: E402
 
 APP_NAME = "TekServeLocal"
 BUNDLE_ID = "tech.teksquad.tekserve.local"
+ASSETS = os.path.join(SPECPATH, "tekserve_local", "assets")  # noqa: F821
 
 ctk_datas, ctk_binaries, ctk_hidden = collect_all("customtkinter")
 
@@ -16,7 +18,7 @@ a = Analysis(  # noqa: F821
     ["tekserve_local/__main__.py"],
     pathex=[SPECPATH],  # noqa: F821
     binaries=ctk_binaries,
-    datas=ctk_datas,
+    datas=ctk_datas + [(ASSETS, "tekserve_local/assets")],  # window icon is loaded from here at runtime
     hiddenimports=ctk_hidden + ["tekserve_local.gui"],  # GUI is imported lazily so headless mode works without Tk
     excludes=["tkinter.test", "test", "matplotlib", "numpy", "pandas", "scipy", "pytest", "IPython"],
     noarchive=False,
@@ -56,6 +58,7 @@ exe = EXE(  # noqa: F821
     upx=False,
     strip=False,
     version=version_resource,
+    icon=os.path.join(ASSETS, "icon.ico") if sys.platform == "win32" else None,
     disable_windowed_traceback=True,
 )
 coll = COLLECT(  # noqa: F821
@@ -69,6 +72,7 @@ if sys.platform == "darwin":
     app = BUNDLE(  # noqa: F821
         coll,
         name=f"{APP_NAME}.app",
+        icon=os.path.join(ASSETS, "icon.icns"),
         bundle_identifier=BUNDLE_ID,
         info_plist={
             "CFBundleName": "TekServe Local",

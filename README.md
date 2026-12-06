@@ -70,6 +70,8 @@ pip install -r requirements-build.txt
 python build.py --package           # builds for the OS you run it on, into dist/
 ```
 
+On Debian/Ubuntu/Mint, `packaging/build-deb.sh` then makes `dist/tekserve-local_<version>_amd64.deb` (installs with `sudo apt install ./file.deb`, with menu entry and icon).
+
 Pushing a tag such as `v2.0.0` makes GitHub Actions test on all three OSes, build each app, and publish the release.
 
 ## Project layout
@@ -86,5 +88,8 @@ tekserve_local/
   config.py     per-OS settings storage
   requestlog.py in-memory request log shown in the GUI
   netinfo.py    LAN address discovery
+  assets/       app icon (png, ico, icns)
+packaging/
+  build-deb.sh  builds a .deb for Debian/Ubuntu/Mint from the PyInstaller output
 tests/          unit and end-to-end tests
 ```
