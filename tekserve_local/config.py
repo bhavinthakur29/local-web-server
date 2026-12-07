@@ -14,6 +14,8 @@ DEFAULTS: Dict[str, Any] = {
     "folder": "",
     "port": 12000,
     "allow_uploads": True,
+    "allow_modify": False,
+    "https": False,
     "max_upload_mb": 2048,
 }
 

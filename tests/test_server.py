@@ -165,7 +165,7 @@ class AuthFlowTests(ServerTestCase):
         c = self.client()
         self.assertEqual(c.request("POST", "/anything", "", {"Content-Type": "application/x-www-form-urlencoded"})[0].status, 405)
         c = self.client()
-        self.assertEqual(c.request("DELETE", "/x")[0].status, 405)
+        self.assertEqual(c.request("PATCH", "/x")[0].status, 405)
 
 
 class BruteForceTests(ServerTestCase):

@@ -12,7 +12,7 @@ from typing import Deque, List, Optional
 
 import customtkinter as ctk
 
-from tekserve_local import __version__, config
+from tekserve_local import __version__, config, qr
 from tekserve_local.auth import MIN_PASSCODE_LEN, generate_passcode
 from tekserve_local.netinfo import lan_ip
 from tekserve_local.requestlog import LogEntry
@@ -69,6 +69,37 @@ class LogPanel(ctk.CTkFrame):
                     lab.configure(text="")
 
 
+class QrDialog(ctk.CTkToplevel):
+    """Shows the address as a QR code. The passcode is never encoded; it is typed on the other device."""
+
+    SIZE = 300
+
+    def __init__(self, master, url: str, fingerprint: str = "") -> None:
+        grid = qr.matrix(url)  # raise before any window exists if the QR cannot be made
+        super().__init__(master, fg_color=C["bg"])
+        self.title("Scan to open")
+        self.resizable(False, False)
+        cell = max(1, self.SIZE // len(grid))
+        side = cell * len(grid)
+        canvas = tk.Canvas(self, width=side, height=side, bg="white", highlightthickness=0)
+        canvas.pack(padx=24, pady=(24, 12))
+        for y, line in enumerate(grid):
+            for x, dark in enumerate(line):
+                if dark:
+                    canvas.create_rectangle(x * cell, y * cell, (x + 1) * cell, (y + 1) * cell, fill="black", outline="")
+        ctk.CTkLabel(self, text=url, text_color=C["text"]).pack()
+        ctk.CTkLabel(self, text="Then enter the passcode on that device.", text_color=C["muted"],
+                     font=ctk.CTkFont(size=11)).pack(pady=(2, 0))
+        if fingerprint:
+            ctk.CTkLabel(self, text="Certificate SHA-256 (compare with the browser's warning):",
+                         text_color=C["muted"], font=ctk.CTkFont(size=10)).pack(pady=(10, 0))
+            ctk.CTkLabel(self, text=fingerprint, text_color=C["muted"], wraplength=self.SIZE + 20,
+                         font=ctk.CTkFont(family="Courier", size=10)).pack(padx=12)
+        ctk.CTkButton(self, text="Close", width=90, command=self.destroy).pack(pady=16)
+        self.transient(master)
+        self.after(100, self.focus_set)
+
+
 class App(ctk.CTk):
     def __init__(self) -> None:
         ctk.set_appearance_mode("dark")
@@ -76,8 +107,8 @@ class App(ctk.CTk):
         super().__init__(fg_color=C["bg"])
         self.title("TekServe Local")
         self._apply_icon()
-        self.geometry("540x770")
-        self.minsize(520, 750)
+        self.geometry("540x830")
+        self.minsize(520, 810)
 
         s = config.load()
         self.folder_var = tk.StringVar(value=s["folder"])
@@ -85,6 +116,8 @@ class App(ctk.CTk):
         self.pass_var = tk.StringVar()
         self.upload_var = tk.BooleanVar(value=s["allow_uploads"])
         self.max_var = tk.StringVar(value=str(s["max_upload_mb"]))
+        self.modify_var = tk.BooleanVar(value=s["allow_modify"])
+        self.https_var = tk.BooleanVar(value=s["https"])
         self.url_var = tk.StringVar()
 
         self.server: Optional[TekServer] = None
@@ -182,6 +215,17 @@ class App(ctk.CTk):
         self.max_entry.pack(side="right")
         ctk.CTkLabel(row, text="Max MB per file (0 = no limit)", text_color=C["muted"]).pack(side="right", padx=8)
 
+        row = self._row()
+        row.pack_configure(pady=(8, 0))
+        modify = ctk.CTkSwitch(row, text="Allow delete & rename", variable=self.modify_var, text_color=C["text"])
+        modify.pack(side="left")
+        row = self._row()
+        row.pack_configure(pady=(8, 0))
+        https = ctk.CTkSwitch(row, text="Use HTTPS (self-signed)", variable=self.https_var, text_color=C["text"])
+        https.pack(side="left")
+        ctk.CTkLabel(row, text="browsers warn once per device", text_color=C["muted"],
+                     font=ctk.CTkFont(size=11)).pack(side="right")
+
         self._section("Server URL")
         row = self._row()
         self.url_entry = self._entry(row, self.url_var, state="readonly")
@@ -192,7 +236,10 @@ class App(ctk.CTk):
         self.open_btn = ctk.CTkButton(row, text="Open ↗", width=72, height=34, command=self._open,
                                       fg_color=C["surface"], hover_color=C["border"], border_width=1, border_color=C["border"])
         self.open_btn.pack(side="left", padx=(8, 0))
-        for b in (self.copy_btn, self.open_btn):
+        self.qr_btn = ctk.CTkButton(row, text="QR", width=48, height=34, command=self._show_qr,
+                                    fg_color=C["surface"], hover_color=C["border"], border_width=1, border_color=C["border"])
+        self.qr_btn.pack(side="left", padx=(8, 0))
+        for b in (self.copy_btn, self.open_btn, self.qr_btn):
             b.configure(state="disabled")
 
         self.toggle_btn = ctk.CTkButton(self._body, text="Start Server", height=42, command=self._toggle,
@@ -213,7 +260,7 @@ class App(ctk.CTk):
                       text_color=C["accent"], font=ctk.CTkFont(size=11),
                       command=lambda: webbrowser.open("https://teksquad.tech")).pack(side="left")
 
-        self._inputs = [folder, browse, port, self.pass_entry, gen, switch]
+        self._inputs = [folder, browse, port, self.pass_entry, gen, switch, modify, https]
         self._sync_upload_state()
 
     # ----------------------------------------------------------------- actions
@@ -249,6 +296,15 @@ class App(ctk.CTk):
     def _open(self) -> None:
         webbrowser.open(self.url_var.get())
 
+    def _show_qr(self) -> None:
+        if self.server is None:
+            return
+        fingerprint = self.server.certificate.fingerprint if self.server.certificate else ""
+        try:
+            QrDialog(self, self.url_var.get(), fingerprint)
+        except qr.QrError as exc:
+            self._flash(str(exc))
+
     def _toggle(self) -> None:
         if self.server is None:
             self._start()
@@ -270,7 +326,9 @@ class App(ctk.CTk):
             port=port,
             passcode=self.pass_var.get().strip(),
             allow_uploads=self.upload_var.get(),
+            allow_modify=self.modify_var.get(),
             max_upload_mb=max_mb,
+            https=self.https_var.get(),
         )
         try:
             server = TekServer(cfg)
@@ -283,9 +341,10 @@ class App(ctk.CTk):
         server.start()
         self.server = server
         self.message.configure(text="")
-        config.save({"folder": cfg.directory, "port": port, "allow_uploads": cfg.allow_uploads, "max_upload_mb": max_mb})
+        config.save({"folder": cfg.directory, "port": port, "allow_uploads": cfg.allow_uploads,
+                     "allow_modify": cfg.allow_modify, "https": cfg.https, "max_upload_mb": max_mb})
 
-        self.url_var.set(f"http://{lan_ip()}:{server.port}/")
+        self.url_var.set(f"{server.scheme}://{lan_ip()}:{server.port}/")
         self._seq = 0
         self._entries.clear()
         self.log_panel.render(self._entries)
@@ -311,7 +370,7 @@ class App(ctk.CTk):
                                   hover_color="#dc2626" if running else "#16a34a")
         for widget in self._inputs:
             widget.configure(state="disabled" if running else "normal")
-        for btn in (self.copy_btn, self.open_btn):
+        for btn in (self.copy_btn, self.open_btn, self.qr_btn):
             btn.configure(state="normal" if running else "disabled")
         self._sync_upload_state()
 

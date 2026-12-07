@@ -19,7 +19,7 @@ a = Analysis(  # noqa: F821
     pathex=[SPECPATH],  # noqa: F821
     binaries=ctk_binaries,
     datas=ctk_datas + [(ASSETS, "tekserve_local/assets")],  # window icon is loaded from here at runtime
-    hiddenimports=ctk_hidden + ["tekserve_local.gui"],  # GUI is imported lazily so headless mode works without Tk
+    hiddenimports=ctk_hidden + ["tekserve_local.gui", "segno", "cryptography"],  # GUI is imported lazily so headless mode works without Tk
     excludes=["tkinter.test", "test", "matplotlib", "numpy", "pandas", "scipy", "pytest", "IPython"],
     noarchive=False,
 )

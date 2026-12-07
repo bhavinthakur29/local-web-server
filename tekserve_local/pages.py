@@ -69,8 +69,34 @@ td{padding:10px;border-bottom:1px solid #1a1d27;white-space:nowrap}
 td.n{white-space:normal;word-break:break-all;width:100%}
 td.s,th.s{text-align:right}
 td.d{width:1%}
+td.d a,.act{display:inline-block;padding:2px 8px;font-size:1rem;line-height:1.4}
+.act{background:transparent;border:0;border-radius:6px;color:#94a3b8;font-weight:400}
+.act:hover{background:#232634;color:#e2e8f0}
+.act.del:hover{color:#ef4444}
 tr:hover td{background:#1a1d27}
 @media (max-width:560px){.m{display:none}}
+"""
+
+_MODIFY_JS = """
+(function(){
+var table=document.querySelector('table');if(!table)return;
+function done(x){if(x.status===200){location.reload();}
+ else if(x.status===401){alert('Session expired - reload the page and sign in again');}
+ else{alert((x.responseText||('Error '+x.status)).replace(/\\s+$/,'').slice(0,200));}}
+function call(x,body){x.onerror=function(){alert('Network error');};x.onload=function(){done(x);};x.send(body);}
+table.addEventListener('click',function(e){
+ var b=e.target.closest?e.target.closest('button[data-act]'):null;if(!b)return;
+ var name=b.getAttribute('data-name'),act=b.getAttribute('data-act'),x=new XMLHttpRequest();
+ if(act==='delete'){
+  if(!confirm('Delete "'+name+'"? This cannot be undone.'))return;
+  x.open('DELETE',location.pathname+encodeURIComponent(name));call(x);
+ }else if(act==='rename'){
+  var n=prompt('New name for "'+name+'"',name);if(n===null)return;n=n.trim();if(!n||n===name)return;
+  x.open('POST','/__rename');x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+  call(x,'path='+encodeURIComponent(location.pathname+encodeURIComponent(name))+'&name='+encodeURIComponent(n));
+ }
+});
+})();
 """
 
 _UPLOAD_JS = """
@@ -149,6 +175,7 @@ def listing_page(
     rows: List[Row],
     uploads_enabled: bool,
     max_upload_bytes: int,
+    modify_enabled: bool = False,
 ) -> str:
     crumbs = ['<a href="/">Home</a>']
     for i, part in enumerate(parts):
@@ -163,6 +190,14 @@ def listing_page(
         href = urllib.parse.quote(r.name, safe="") + ("/" if r.is_dir else "")
         label = html.escape(r.name + ("/" if r.is_dir else ""))
         dl = "" if r.is_dir else f'<a href="{href}?download=1" aria-label="Download {html.escape(r.name, quote=True)}">&darr;</a>'
+        if modify_enabled:
+            attr = html.escape(r.name, quote=True)
+            dl += (
+                f'<button type="button" class="act" data-act="rename" data-name="{attr}" '
+                f'title="Rename" aria-label="Rename {attr}">&#9998;</button>'
+                f'<button type="button" class="act del" data-act="delete" data-name="{attr}" '
+                f'title="Delete" aria-label="Delete {attr}">&#10005;</button>'
+            )
         trs.append(
             f'<tr><td class="n"><a href="{href}">{label}</a></td>'
             f'<td class="m">{r.mtime}</td><td class="s">{r.size}</td><td class="d">{dl}</td></tr>'
@@ -190,4 +225,6 @@ def listing_page(
         '<table><thead><tr><th>Name</th><th class="m">Modified</th><th class="s">Size</th><th></th></tr></thead>'
         f'<tbody>{"".join(trs)}</tbody></table>'
     )
+    if modify_enabled:
+        script += _MODIFY_JS
     return _page(title, nonce, _LIST_CSS, body, script)

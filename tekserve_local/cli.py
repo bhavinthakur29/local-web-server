@@ -9,7 +9,7 @@ import signal
 import sys
 from typing import List, Optional
 
-from tekserve_local import __version__
+from tekserve_local import __version__, qr
 from tekserve_local.netinfo import lan_ip
 from tekserve_local.server import ConfigError, ServerConfig, TekServer
 
@@ -28,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="0.0.0.0", help="address to bind (default: all interfaces)")
     serve.add_argument("--passcode", help="passcode (prefer the TEKSERVE_PASSCODE env var or the prompt)")
     serve.add_argument("--read-only", action="store_true", help="disable uploads")
+    serve.add_argument("--allow-modify", action="store_true",
+                       help="let signed-in users delete and rename files and empty folders")
+    serve.add_argument("--https", action="store_true",
+                       help="serve over HTTPS with a self-signed certificate (browsers warn once per device)")
+    serve.add_argument("--qr", action="store_true", help="print a QR code of the address")
     serve.add_argument("--max-upload-mb", type=int, default=2048, help="per-file upload limit in MB, 0 = unlimited")
     return parser
 
@@ -46,7 +51,9 @@ def _serve(args: argparse.Namespace) -> int:
         passcode=_resolve_passcode(args),
         host=args.host,
         allow_uploads=not args.read_only,
+        allow_modify=args.allow_modify,
         max_upload_mb=args.max_upload_mb,
+        https=args.https,
     )
     try:
         server = TekServer(cfg)
@@ -66,8 +73,19 @@ def _serve(args: argparse.Namespace) -> int:
         pass
 
     host = lan_ip() if cfg.host in ("0.0.0.0", "") else cfg.host
-    mode = "read-only" if args.read_only else f"uploads on (limit {cfg.max_upload_mb or 'none'} MB)"
-    print(f"Sharing {server.ctx.root}\nURL: http://{host}:{server.port}/  [{mode}]\nPress Ctrl+C to stop.", flush=True)
+    modes = ["read-only" if args.read_only else f"uploads on (limit {cfg.max_upload_mb or 'none'} MB)"]
+    if cfg.allow_modify:
+        modes.append("delete/rename on")
+    url = f"{server.scheme}://{host}:{server.port}/"
+    print(f"Sharing {server.ctx.root}\nURL: {url}  [{', '.join(modes)}]", flush=True)
+    if server.certificate:
+        print(f"HTTPS certificate SHA-256: {server.certificate.fingerprint}", flush=True)
+    if args.qr:
+        try:
+            print(qr.terminal_text(url), flush=True)
+        except (qr.QrError, UnicodeEncodeError) as exc:
+            print(f"(QR code unavailable: {exc})", file=sys.stderr)
+    print("Press Ctrl+C to stop.", flush=True)
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:

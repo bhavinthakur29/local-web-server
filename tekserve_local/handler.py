@@ -10,6 +10,7 @@ import mimetypes
 import os
 import secrets
 import shutil
+import ssl
 import stat
 import urllib.parse
 from datetime import datetime
@@ -18,11 +19,11 @@ from http.server import BaseHTTPRequestHandler
 from typing import List, Optional, Sequence, Tuple
 
 from tekserve_local import auth as auth_mod
-from tekserve_local import pages, safepath
+from tekserve_local import fileops, pages, safepath
 from tekserve_local.safepath import PathError
 
 CHUNK = 256 * 1024
-MAX_FORM_BYTES = 4096
+MAX_FORM_BYTES = 16384  # a rename carries a percent-encoded path plus a name
 GZIP_MIN_BYTES = 1024
 
 for _ext, _type in {
@@ -81,6 +82,13 @@ class RequestHandler(BaseHTTPRequestHandler):
     timeout = 60  # seconds an idle or stalled connection may hold a thread
 
     # ------------------------------------------------------------------ plumbing
+    def setup(self) -> None:
+        conn = self.request
+        if isinstance(conn, ssl.SSLSocket):
+            conn.settimeout(self.timeout)
+            conn.do_handshake()  # a stalled or non-TLS client fails here, in its own thread
+        super().setup()
+
     @property
     def ctx(self):
         return self.server.ctx  # type: ignore[attr-defined]
@@ -198,7 +206,7 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _method_not_allowed(self) -> None:
         self._text(405, "Method not allowed", extra=[("Allow", "GET, HEAD, PUT, POST")], close=True)
 
-    do_DELETE = do_PATCH = do_OPTIONS = _method_not_allowed
+    do_PATCH = do_OPTIONS = _method_not_allowed
 
     # --------------------------------------------------------------------- reads
     def _read(self) -> None:
@@ -269,8 +277,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         ctx = self.ctx
         self._html(
             200,
-            lambda n: pages.listing_page(n, parts, rows, ctx.allow_uploads, ctx.max_upload_bytes),
-            scripts=ctx.allow_uploads,
+            lambda n: pages.listing_page(n, parts, rows, ctx.allow_uploads, ctx.max_upload_bytes, ctx.allow_modify),
+            scripts=ctx.allow_uploads or ctx.allow_modify,
             gzip_ok=True,
         )
 
@@ -424,14 +432,24 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route, _ = self._split()
-        if route not in ("/__login", "/__logout"):
-            self._text(405, "Method not allowed", extra=[("Allow", "GET, HEAD, PUT")], close=True)
+        if route not in ("/__login", "/__logout", "/__rename"):
+            self._text(405, "Method not allowed", extra=[("Allow", "GET, HEAD, PUT, POST, DELETE")], close=True)
             return
         if not self._same_origin():
             self._text(403, "Cross-origin request refused", close=True)
             return
+        if route == "/__rename":
+            if not self._authenticated():
+                self._deny("/", close=True)
+                return
+            if not self.ctx.allow_modify:
+                self._text(403, "Delete and rename are disabled on this server", close=True)
+                return
         form = self._read_form()
         if form is None:
+            return
+        if route == "/__rename":
+            self._rename(form)
             return
 
         if route == "/__logout":
@@ -454,6 +472,45 @@ class RequestHandler(BaseHTTPRequestHandler):
         else:
             auth.record_failure(ip)
             self._html(401, lambda n: pages.login_page(n, error="Incorrect passcode", next_path=nxt))
+
+    def do_DELETE(self) -> None:
+        ctx = self.ctx
+        # We never read a DELETE body, so a connection that carries one must not be reused.
+        close = self.headers.get("Content-Length", "0").strip() not in ("", "0") or bool(
+            self.headers.get("Transfer-Encoding"))
+        if not self._authenticated():
+            self._deny("/", close=True)
+            return
+        if not self._same_origin():
+            self._text(403, "Cross-origin request refused", close=True)
+            return
+        if not ctx.allow_modify:
+            self._text(403, "Delete and rename are disabled on this server", close=True)
+            return
+        try:
+            parts = safepath.split_url_path(urllib.parse.urlsplit(self.path).path)
+            name = fileops.delete_entry(ctx.root, parts)
+        except PathError:
+            self._text(400, "Invalid path", close=close)
+            return
+        except fileops.FileOpError as exc:
+            self._text(exc.status, exc.message, close=close)
+            return
+        self._send_bytes(200, json.dumps({"deleted": name}).encode("utf-8"), "application/json", close=close)
+
+    def _rename(self, form: dict) -> None:
+        raw_path = (form.get("path") or [""])[0]
+        new_name = (form.get("name") or [""])[0]
+        try:
+            parts = safepath.split_url_path(raw_path)
+            final = fileops.rename_entry(self.ctx.root, parts, new_name)
+        except PathError:
+            self._text(400, "Invalid path")
+            return
+        except fileops.FileOpError as exc:
+            self._text(exc.status, exc.message)
+            return
+        self._send_bytes(200, json.dumps({"name": final}).encode("utf-8"), "application/json")
 
     def _read_form(self) -> Optional[dict]:
         """Read a small urlencoded body. Replies with an error and returns None on any problem."""
@@ -483,7 +540,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             return None
 
     def _cookie_header(self, token: str, max_age: int) -> str:
-        return f"{self._cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
+        secure = "; Secure" if self.ctx.https else ""
+        return f"{self._cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
 
 
 def _attachment(filename: str) -> str:
